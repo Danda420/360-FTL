@@ -132,6 +132,13 @@
   }
   .toggle-label{ font-size: 13px; color: var(--ink-dim); line-height: 1.4; }
   .toggle-label b{ color: var(--ink); font-weight: 600; }
+  .switch{ position: relative; width: 42px; height: 24px; flex: none; margin: 0; }
+  .switch input{ opacity: 0; width: 0; height: 0; position: absolute; }
+  .slider{ position: absolute; inset: 0; background: var(--line); border-radius: 24px; cursor: pointer; transition: background 0.15s; }
+  .slider:before{ content: ""; position: absolute; height: 18px; width: 18px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: transform 0.15s; }
+  .switch input:checked + .slider{ background: var(--blue); }
+  .switch input:checked + .slider:before{ transform: translateX(18px); }
+  .switch input:focus-visible + .slider{ outline: 2px solid var(--blue-bright); outline-offset: 2px; }
 
   .version-group{ display: flex; gap: 8px; margin-top: 4px; }
   .version-btn{
@@ -304,9 +311,25 @@ const MOT_V2 = {
   SW: { x: -0.5948981476480767, z:  0.5948981476480776 }
 };
 
+// observed 1.21.11 testing... used only to pick stopper blocks valid in both versions
+const V2_ALT_Y_VEL_DELTA = 0.0004201458677081823;
+
+const V2_BASE = {
+  defaultFloorY: 128,
+  launchAboveFloor: 257.2165637563688 - 128,
+  launchX: 6.145687753510378e-16,
+  launchZ: 6.145687753510378e-16,
+  baseYVel: 0.2706952903868248,
+  yVelPerTnt: -0.000021015876323637883,
+  mot: MOT_V2,
+  stopperMaxY: 255,
+  altYVelDelta: V2_ALT_Y_VEL_DELTA
+};
+
 const PROFILES = {
   1: {
     label: 'v1',
+    hint: 'v1: launches from Floor Y + 56.349. Leaving Floor Y empty defaults to Y 0.',
     defaultFloorY: 0,
     launchAboveFloor: LAUNCH_Y_ABOVE_FLOOR,
     launchX: 0, launchZ: 0,
@@ -314,17 +337,10 @@ const PROFILES = {
     yVelPerTnt: Y_VEL_PER_TNT,
     mot: MOT_V1
   },
-  2: {
+  2: Object.assign({}, V2_BASE, {
     label: 'v2',
-    defaultFloorY: 128,
-    launchAboveFloor: 257.2165637563688 - 128,
-    launchX: 6.145687753510378e-16,
-    launchZ: 6.145687753510378e-16,
-    baseYVel: 0.2706952903868248,
-    yVelPerTnt: -0.000021015876323637883,
-    mot: MOT_V2,
-    stopperMaxY: 255
-  }
+    hint: 'v2: launches from Floor Y + 129.216 (Y 257.216 at default floor 128), above build height; empty Floor Y defaults to Y 128 and stopper blocks must be at Y ≤ 255.'
+  })
 };
 let selectedVersion = 2;
 
@@ -555,19 +571,42 @@ function pathCells(p, q){
   return cells;
 }
 
-function stopperInfo(c, prof){
-  const len = Math.hypot(c.next.x - c.x, c.next.y - c.y, c.next.z - c.z);
-  let cells = pathCells({ x: c.x, y: c.y, z: c.z }, c.next);
-  if (prof && prof.stopperMaxY !== undefined) cells = cells.filter(k => k.y <= prof.stopperMaxY);
+function stopperPathCells(c, dy0, dy1, maxY){
+  const a = { x: c.x, y: c.y + dy0, z: c.z };
+  const b = { x: c.next.x, y: c.next.y + dy1, z: c.next.z };
+  const len = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+  let cells = pathCells(a, b);
+  if (maxY !== undefined) cells = cells.filter(k => k.y <= maxY);
   if (!cells.length) return null;
   cells.forEach((k, i) => { k.inside = (i + 1 < cells.length ? cells[i + 1].margin : len) - k.margin; });
+  return cells;
+}
+
+function stopperInfo(c, prof){
+  const maxY = prof && prof.stopperMaxY;
+  const cells = stopperPathCells(c, 0, 0, maxY);
+  if (!cells) return null;
+  const alt = prof && prof.altYVelDelta
+    ? stopperPathCells(c, prof.altYVelDelta * S[c.K], prof.altYVelDelta * S[c.K + 1], maxY)
+    : null;
+  const altOk = alt ? (() => {
+    const okAlt = new Map();
+    alt.forEach(k => {
+      if (k.margin >= MIN_MARGIN && k.inside >= MIN_INSIDE) okAlt.set(k.x + ',' + k.y + ',' + k.z, true);
+    });
+    return k => okAlt.get(k.x + ',' + k.y + ',' + k.z) === true;
+  })() : null;
   const solid = cells.filter(k => k.inside >= MIN_INSIDE);
   const safe = solid.length ? solid[solid.length - 1] : cells[cells.length - 1];
   const lx0 = Math.floor(c.x), lz0 = Math.floor(c.z);
   const far = k => Math.max(Math.abs(k.x - lx0), Math.abs(k.z - lz0)) >= 2;
   const ok = k => k.margin >= MIN_MARGIN && k.inside >= MIN_INSIDE;
-  const close = cells.find(k => far(k) && ok(k)) || cells.find(ok) || safe;
-  return { safe, close };
+  const both = k => ok(k) && altOk(k);
+  const close = (altOk
+      ? cells.find(k => far(k) && both(k)) || cells.find(both)
+      : null)
+    || cells.find(k => far(k) && ok(k)) || cells.find(ok) || safe;
+  return { safe, close, shared: !!(altOk && both(close)) };
 }
 
 let mode = 'stopper';
@@ -590,9 +629,7 @@ function selectVersion(el){
   document.querySelectorAll('#verGroup .version-btn').forEach(b => b.classList.remove('active'));
   el.classList.add('active');
   selectedVersion = parseInt(el.dataset.ver, 10);
-  document.getElementById('verHint').textContent = selectedVersion === 2
-    ? 'v2: launches from Floor Y + 129.216 (Y 257.216 at default floor 128), above build height; empty Floor Y defaults to Y 128 and stopper blocks must be at Y ≤ 255.'
-    : 'v1: launches from Floor Y + 56.349. Leaving Floor Y empty defaults to Y 0.';
+  document.getElementById('verHint').textContent = PROFILES[selectedVersion].hint;
 }
 
 function val(id){ return document.getElementById(id).value; }
@@ -608,7 +645,7 @@ function pinsHTML(rom){
 function arrays(v){ const p = encodeSide(v).parts; return `1st ${p.first} &middot; 2nd ${p.second} &middot; 3rd/4th ${p.third} &middot; fine ${p.fine}`; }
 
 function solve(){
-  const prof = PROFILES[selectedVersion];
+  const prof = Object.assign({}, PROFILES[selectedVersion]);
   const full = mode === 'full';
   const oYv = val('originY'), tYv = val('targetY');
   if (selectedVersion === 1 && full && tYv !== "" && oYv === "") {
@@ -723,7 +760,7 @@ function renderResults(r){
         <br>Predicted landing: <b>${posFmt(top, yApprox)}</b>${stopperHTML}
         <br><span class="error-text">Offset from target: <b>~${top.err.toFixed(1)} blocks</b></span>
         <br>Total TNT: <b>${top.n}</b> <span class="error-text">of ${r.maxTNT}</span>
-        ${!full && prof.stopperMaxY !== undefined ? `<br><span class="error-text">V2 stopper block must be at Y ≤ ${prof.stopperMaxY} (below the build height limit).</span>` : ''}
+        ${!full && prof.stopperMaxY !== undefined ? `<br><span class="error-text">${prof.label} stopper block must be at Y ≤ ${prof.stopperMaxY} (below the build height limit).</span>` : ''}
         ${warns.map(w => `<div class="warn-text">${w}</div>`).join('')}
       </div>
       ${rankHTML(rank, full, yApprox, prof)}
