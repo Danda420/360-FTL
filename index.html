@@ -121,25 +121,6 @@
   .error-text { margin-top: 4px; font-size: 12.5px; color: var(--ink-faint); }
   .warn-text { margin-top: 8px; font-size: 12.5px; color: var(--amber); line-height: 1.5; }
 
-  .toggle-row{
-    display:flex;
-    align-items:center;
-    justify-content:space-between;
-    gap:12px;
-    margin-top: 14px;
-    padding-top: 14px;
-    border-top: 1px solid var(--line);
-  }
-  .toggle-label{ font-size: 13px; color: var(--ink-dim); line-height: 1.4; }
-  .toggle-label b{ color: var(--ink); font-weight: 600; }
-  .switch{ position: relative; width: 42px; height: 24px; flex: none; margin: 0; }
-  .switch input{ opacity: 0; width: 0; height: 0; position: absolute; }
-  .slider{ position: absolute; inset: 0; background: var(--line); border-radius: 24px; cursor: pointer; transition: background 0.15s; }
-  .slider:before{ content: ""; position: absolute; height: 18px; width: 18px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: transform 0.15s; }
-  .switch input:checked + .slider{ background: var(--blue); }
-  .switch input:checked + .slider:before{ transform: translateX(18px); }
-  .switch input:focus-visible + .slider{ outline: 2px solid var(--blue-bright); outline-offset: 2px; }
-
   .version-group{ display: flex; gap: 8px; margin-top: 4px; }
   .version-btn{
     flex: 1;
@@ -316,7 +297,7 @@ const V2_ALT_Y_VEL_DELTA = 0.0004201458677081823;
 
 const V2_BASE = {
   defaultFloorY: 128,
-  launchAboveFloor: 257.2165637563688 - 128,
+  launchAboveFloor: 256.2165637563688 - 128,
   launchX: 6.145687753510378e-16,
   launchZ: 6.145687753510378e-16,
   baseYVel: 0.2706952903868248,
