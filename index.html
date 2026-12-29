@@ -163,9 +163,15 @@
   .rank-table tr.clickable.open td:first-child::before{ content: "\25BE"; }
   .rank-table tr.detail td{ white-space: normal; background: var(--panel-2); padding: 10px 14px 14px; color: var(--ink-dim); line-height: 1.6; }
   .rank-table tr.detail .rom{ margin: 6px 0 8px; background: var(--bg); }
-  .pins-left  { color: #ff5c5c; }   /* left pins: red   */
-  .pins-right { color: #4da6ff; }   /* right pins: blue */
-  .pins-axis  { color: #a6ff3a; }   /* axis pins: lime  */
+  .pins-red       { color: #ff5c5c; }   /* left 13: 80..400 + 10..80 */
+  .pins-orange    { color: #ff9f43; }   /* left 2:  240/480 */
+  .pins-pink      { color: #ff7eb6; }   /* left 2:  480/960 */
+  .pins-magenta   { color: #e879f9; }   /* left 9:  fine 1..9 */
+  .pins-blue      { color: #4da6ff; }   /* right 13: 80..400 + 10..80 */
+  .pins-lightblue { color: #9ecbff; }   /* right 2:  240/480 */
+  .pins-cyan      { color: #00e5e5; }   /* right 2:  480/960 */
+  .pins-purple    { color: #a78bfa; }   /* right 9:  fine 1..9 */
+  .pins-axis      { color: #a6ff3a; }   /* axis 4 */
 </style>
 </head>
 <body>
@@ -203,7 +209,7 @@
           <div class="version-btn" data-ver="1" onclick="selectVersion(this)">v1</div>
           <div class="version-btn active" data-ver="2" onclick="selectVersion(this)">v2</div>
         </div>
-        <p class="hint" id="verHint">v2: launches from Floor Y + 129.216 (Y 257.216 at default floor 128), above build height; empty Floor Y defaults to Y 128 and stopper blocks must be at Y ≤ 255.</p>
+        <p class="hint" id="verHint">v2: launches from Floor Y + 128.216 (Y 256.216 at default floor 128), above build height; empty Floor Y defaults to Y 128 and stopper blocks must be at Y ≤ 255.</p>
       </div>
       <div style="margin-top:14px;">
         <label>Landing type</label>
@@ -271,6 +277,7 @@ const MAX_PER_SIDE = 1929;
 const KLIM = 400;
 const MIN_MARGIN = 0.01;
 const MIN_INSIDE = 0.2;
+const Y_CLEAR = 0.03;
 
 const DIR = {
   NE: { x:  1, z: -1 },
@@ -292,8 +299,8 @@ const MOT_V2 = {
   SW: { x: -0.5948981476480767, z:  0.5948981476480776 }
 };
 
-// observed 1.21.11 testing... used only to pick stopper blocks valid in both versions
-const V2_ALT_Y_VEL_DELTA = 0.0004201458677081823;
+// observed in 1.21.11 testing... used only to pick stopper blocks valid in both versions
+const V2_ALT_Y_VEL_PER_TNT = 1.83448e-6;
 
 const V2_BASE = {
   defaultFloorY: 128,
@@ -304,7 +311,7 @@ const V2_BASE = {
   yVelPerTnt: -0.000021015876323637883,
   mot: MOT_V2,
   stopperMaxY: 255,
-  altYVelDelta: V2_ALT_Y_VEL_DELTA
+  altYVelDeltaPerTnt: V2_ALT_Y_VEL_PER_TNT
 };
 
 const PROFILES = {
@@ -320,7 +327,7 @@ const PROFILES = {
   },
   2: Object.assign({}, V2_BASE, {
     label: 'v2',
-    hint: 'v2: launches from Floor Y + 129.216 (Y 257.216 at default floor 128), above build height; empty Floor Y defaults to Y 128 and stopper blocks must be at Y ≤ 255.'
+    hint: 'v2: launches from Floor Y + 128.216 (Y 256.216 at default floor 128), above build height; empty Floor Y defaults to Y 128 and stopper blocks must be at Y ≤ 255.'
   })
 };
 let selectedVersion = 2;
@@ -402,11 +409,26 @@ function encodeSide(v){
   return { on, bits: on.join(''), parts };
 }
 
-function sideBits(v){ return encodeSide(v).bits; }
+const ROM_SEGMENTS = [
+  { side: 'left',  groups: [0, 1], cls: 'pins-red' },
+  { side: 'left',  groups: [2],    cls: 'pins-orange' },
+  { side: 'left',  groups: [3],    cls: 'pins-pink' },
+  { side: 'left',  groups: [4],    cls: 'pins-magenta' },
+  { side: 'right', groups: [0, 1], cls: 'pins-blue' },
+  { side: 'right', groups: [2],    cls: 'pins-lightblue' },
+  { side: 'right', groups: [3],    cls: 'pins-cyan' },
+  { side: 'right', groups: [4],    cls: 'pins-purple' },
+  { side: 'axis',  groups: [],     cls: 'pins-axis' }
+];
 
 function romString(selIndex, L, R){
   const axis = [0,1,2,3].map(i => i === selIndex ? '1' : '0').join('');
-  return { left: sideBits(L), right: sideBits(R), axis };
+  const sides = { left: encodeSide(L).on, right: encodeSide(R).on };
+  return ROM_SEGMENTS.map(seg => ({
+    cls: seg.cls,
+    bits: seg.side === 'axis' ? axis
+      : sides[seg.side].filter((_, i) => seg.groups.includes(PIN_GROUP[i])).join('')
+  }));
 }
 
 function solveMot(dx, dz, vL, vR, h){
@@ -546,9 +568,18 @@ function pathCells(p, q){
     if (tMax[2] < tMax[i]) i = 2;
     if (tMax[i] > 1) break;
     cell[i] += step[i];
-    cells.push({ x: cell[0], y: cell[1], z: cell[2], margin: tMax[i] * len });
+    const margin = tMax[i] * len;
+    cells.push({
+      x: cell[0], y: cell[1], z: cell[2], margin,
+      yEntry: p.y + D3[1] * tMax[i]
+    });
     tMax[i] += tDelta[i];
   }
+  cells.forEach((k, i) => {
+    const nextM = i + 1 < cells.length ? cells[i + 1].margin : len;
+    k.inside = nextM - k.margin;
+    k.yMax = Math.max(k.yEntry, p.y + D3[1] * (nextM / len));
+  });
   return cells;
 }
 
@@ -559,7 +590,11 @@ function stopperPathCells(c, dy0, dy1, maxY){
   let cells = pathCells(a, b);
   if (maxY !== undefined) cells = cells.filter(k => k.y <= maxY);
   if (!cells.length) return null;
-  cells.forEach((k, i) => { k.inside = (i + 1 < cells.length ? cells[i + 1].margin : len) - k.margin; });
+  cells.forEach((k, i) => {
+    const nextM = i + 1 < cells.length ? cells[i + 1].margin : len;
+    k.inside = nextM - k.margin;
+    k.yMax = Math.max(k.yEntry, a.y + (b.y - a.y) * (nextM / len));
+  });
   return cells;
 }
 
@@ -567,27 +602,27 @@ function stopperInfo(c, prof){
   const maxY = prof && prof.stopperMaxY;
   const cells = stopperPathCells(c, 0, 0, maxY);
   if (!cells) return null;
-  const alt = prof && prof.altYVelDelta
-    ? stopperPathCells(c, prof.altYVelDelta * S[c.K], prof.altYVelDelta * S[c.K + 1], maxY)
+  const dAlt = prof && prof.altYVelDeltaPerTnt ? prof.altYVelDeltaPerTnt * c.n : 0;
+  const alt = dAlt
+    ? stopperPathCells(c, dAlt * S[c.K], dAlt * S[c.K + 1], maxY)
     : null;
+  const good = k => k.margin >= MIN_MARGIN && k.inside >= MIN_INSIDE
+    && (maxY === undefined || k.y < maxY || k.yMax <= maxY + 1 - Y_CLEAR);
   const altOk = alt ? (() => {
     const okAlt = new Map();
-    alt.forEach(k => {
-      if (k.margin >= MIN_MARGIN && k.inside >= MIN_INSIDE) okAlt.set(k.x + ',' + k.y + ',' + k.z, true);
-    });
+    alt.forEach(k => { if (good(k)) okAlt.set(k.x + ',' + k.y + ',' + k.z, true); });
     return k => okAlt.get(k.x + ',' + k.y + ',' + k.z) === true;
   })() : null;
   const solid = cells.filter(k => k.inside >= MIN_INSIDE);
   const safe = solid.length ? solid[solid.length - 1] : cells[cells.length - 1];
   const lx0 = Math.floor(c.x), lz0 = Math.floor(c.z);
   const far = k => Math.max(Math.abs(k.x - lx0), Math.abs(k.z - lz0)) >= 2;
-  const ok = k => k.margin >= MIN_MARGIN && k.inside >= MIN_INSIDE;
-  const both = k => ok(k) && altOk(k);
+  const ok = k => good(k) && (!altOk || altOk(k));
   const close = (altOk
-      ? cells.find(k => far(k) && both(k)) || cells.find(both)
-      : null)
-    || cells.find(k => far(k) && ok(k)) || cells.find(ok) || safe;
-  return { safe, close, shared: !!(altOk && both(close)) };
+      ? cells.find(k => far(k) && ok(k)) || cells.find(ok)
+      : cells.find(k => far(k) && good(k)) || cells.find(good))
+    || safe;
+  return { safe, close, shared: !!(altOk && ok(close)) };
 }
 
 let mode = 'stopper';
@@ -620,7 +655,7 @@ function yFmt(y, approx){ return (approx ? '~' : '') + y.toFixed(3); }
 function posFmt(p, approx){ return `${p.x.toFixed(3)}, ${yFmt(p.y, approx)}, ${p.z.toFixed(3)}`; }
 function blockFmt(b, approx){ return `${b.x}, ${approx ? '~' : ''}${b.y}, ${b.z}`; }
 function pinsHTML(rom){
-  return `<span class="pins-left">${rom.left}</span> <span class="pins-right">${rom.right}</span> <span class="pins-axis">${rom.axis}</span>`;
+  return rom.map(s => `<span class="${s.cls}">${s.bits}</span>`).join(' ');
 }
 
 function arrays(v){ const p = encodeSide(v).parts; return `1st ${p.first} &middot; 2nd ${p.second} &middot; 3rd/4th ${p.third} &middot; fine ${p.fine}`; }
@@ -735,7 +770,7 @@ function renderResults(r){
         </div>
       </div>
       <div class="landing-details">
-        <small class="error-text" style="margin:0;">ROM pins (<span class="pins-left">left</span> &dash; <span class="pins-right">right</span> &dash; <span class="pins-axis">axis</span>)</small>
+        <small class="error-text" style="margin:0;">ROM pins</small>
         <div class="rom">${pinsHTML(rom)}</div>
         Flight time: <b>${top.K} ticks</b> <span class="error-text">(${(top.K / 20).toFixed(2)} s)</span>
         <br>Predicted landing: <b>${posFmt(top, yApprox)}</b>${stopperHTML}
